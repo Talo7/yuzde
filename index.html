@@ -209,19 +209,30 @@ function tidy(el,e){
 
 // Döviz: güncel kur internetten alınır, son alınan kur hafızada tutulur
 const FXF=c=>new Intl.NumberFormat('en-US',{style:'currency',currency:c,maximumFractionDigits:0});
-let fx=null;try{fx=JSON.parse(localStorage.getItem('yh-fx'))}catch(e){}
+let fx=null;try{fx=JSON.parse(localStorage.getItem('yh-kur'))}catch(e){}
 const fxText=n=>fx&&isFinite(n)&&n?'≈ '+FXF('EUR').format(n/fx.eur)+' / '+FXF('USD').format(n/fx.usd):'–';
 function fxNote(live){
-  $('fx-note').textContent=fx?('1 € = '+NF.format(fx.eur)+' TL · 1 $ = '+NF.format(fx.usd)+' TL · '+fx.d.split('-').reverse().join('.')+(live?'':' (son alınan kur)')):'Kur alınamadı, internet bağlantısını kontrol et.';
+  $('fx-note').textContent=fx?((!live?'Son alınan kur':fx.g?'Günlük kur':'Canlı kur')+' · 1 € = '+NF.format(fx.eur)+' TL · 1 $ = '+NF.format(fx.usd)+' TL · '+fx.t):'Kur alınamadı, internet bağlantısını kontrol et.';
 }
+const iki=n=>String(n).padStart(2,'0');
+const simdi=()=>{const d=new Date();return iki(d.getDate())+'.'+iki(d.getMonth()+1)+' '+iki(d.getHours())+':'+iki(d.getMinutes())};
+const al=async u=>(await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(6000)})).json();
+// Sırayla denenir: dakikalık piyasa kuru, yedek piyasa kuru, günlük merkez bankası kuru
+const KAYNAK=[
+  async()=>{const j=await al('https://finans.truncgil.com/v4/today.json'),o=x=>(+x.Buying+ +x.Selling)/2,d=j.Update_Date;
+    return{eur:o(j.EUR),usd:o(j.USD),t:d.slice(8,10)+'.'+d.slice(5,7)+' '+d.slice(11,16)}},
+  async()=>{const r=(await al('https://api.coinbase.com/v2/exchange-rates?currency=USD')).data.rates;
+    return{eur:r.TRY/r.EUR,usd:+r.TRY,t:simdi()}},
+  async()=>{const j=await al('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=TRY,USD');
+    return{eur:j.rates.TRY,usd:j.rates.TRY/j.rates.USD,t:j.date.slice(8,10)+'.'+j.date.slice(5,7),g:1}}
+];
+let fxBusy=false;
 async function loadFx(){
+  if(fxBusy)return;fxBusy=true;
   let got=null;
-  try{const j=await (await fetch('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=TRY,USD')).json();
-    if(j.rates&&j.rates.TRY&&j.rates.USD)got={eur:j.rates.TRY,usd:j.rates.TRY/j.rates.USD,d:j.date}}catch(e){}
-  if(!got){try{const j=await (await fetch('https://open.er-api.com/v6/latest/EUR')).json();
-    if(j.rates&&j.rates.TRY&&j.rates.USD)got={eur:j.rates.TRY,usd:j.rates.TRY/j.rates.USD,d:new Date(j.time_last_update_unix*1000).toISOString().slice(0,10)}}catch(e){}}
-  if(got){fx=got;try{localStorage.setItem('yh-fx',JSON.stringify(fx))}catch(e){}}
-  fxNote(!!got);calc();
+  for(const k of KAYNAK){try{const r=await k();if(r.eur>1&&r.usd>1&&isFinite(r.eur+r.usd)){got=r;break}}catch(e){}}
+  if(got){fx=got;try{localStorage.setItem('yh-kur',JSON.stringify(fx))}catch(e){}}
+  fxBusy=false;fxNote(!!got);calc();
 }
 
 function calc(){
@@ -287,7 +298,8 @@ function show(t){const btn=document.querySelector('nav [data-tab="'+t+'"]');if(!
   $('title').textContent=btn.dataset.title;window.scrollTo(0,0)}
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.tab)});
 markChips();calc();loadFx();
-// Uygulamaya geri dönünce kuru tazele
+// Açıkken dakikada bir, uygulamaya dönünce hemen tazele
+setInterval(()=>{if(!document.hidden)loadFx()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadFx()});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
